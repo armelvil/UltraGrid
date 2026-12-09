@@ -301,12 +301,32 @@ vidcap_switcher_grab(void *state, struct audio_frame **audio)
                             s->selected_device + 1, new_selected_device + 1,
                             s->device_names[new_selected_device]);
                         if (s->excl_init) {
-                                vidcap_done(s->devices[s->selected_device]);
-                                s->devices[s->selected_device] = NULL;
+                                const unsigned int old_selected = s->selected_device;
+                                if (new_selected_device == old_selected) {
+                                        /* no-op switch: stay on the current device */
+                                        r = new_response(RESPONSE_OK, NULL);
+                                        free_message(msg, r);
+                                        continue;
+                                }
+                                /*
+                                 * Initialize the target *before* tearing down the
+                                 * current device so that a failure leaves the
+                                 * currently-selected device intact. Preventing it from
+                                 * advancing selected_device to a NULL device.
+                                 */
                                 int ret = initialize_video_capture(&s->mod,
                                                 vidcap_params_get_nth((struct vidcap_params *) s->params, new_selected_device + 1),
                                                 &s->devices[new_selected_device]);
-                                assert(ret == 0);
+                                if (ret != 0) {
+                                        log_msg(LOG_LEVEL_ERROR,
+                                                "[switcher] Cannot initialize device %u (%s). Refusing switch; staying on device %u.\n",
+                                                new_selected_device + 1, s->device_names[new_selected_device], old_selected + 1);
+                                        r = new_response(RESPONSE_INT_SERV_ERR, NULL);
+                                        free_message(msg, r);
+                                        continue;
+                                }
+                                vidcap_done(s->devices[old_selected]);
+                                s->devices[old_selected] = NULL;
                         }
 
                         s->selected_device = new_selected_device;
